@@ -31,7 +31,7 @@ function Table({ first, rows, keyOf }) {
   return (
     <table className="projects num">
       <thead><tr><th>{first}</th><th className="r">Claude</th><th className="r">Codex</th><th className="r">Всего</th></tr></thead>
-      <tbody>{rows.map((r) => <tr key={keyOf(r)}><td>{keyOf(r)}</td><td className="r">{fmt(r.claude)}</td><td className="r">{fmt(r.codex)}</td><td className="r">{fmt(r.claude + r.codex)}</td></tr>)}</tbody>
+      <tbody>{rows.map((r) => <tr key={r.id || keyOf(r)}><td title={r.id}>{keyOf(r)}</td><td className="r">{fmt(r.claude)}</td><td className="r">{fmt(r.codex)}</td><td className="r">{fmt(r.claude + r.codex)}</td></tr>)}</tbody>
     </table>
   );
 }
@@ -45,7 +45,8 @@ function Panel({ title, sub, children, table }) {
         <button className="icon-btn" type="button" onClick={() => setAsTable(!asTable)}>{asTable ? "График" : "Таблица"}</button>
       </div>
       <div className="key"><span><i style={{ background: "var(--claude)" }} />Claude</span><span><i style={{ background: "var(--codex)" }} />Codex</span></div>
-      {asTable ? table : children}
+      <div className="table-wrap" hidden={!asTable}>{table}</div>
+      <div hidden={asTable}>{children}</div>
     </figure>
   );
 }
@@ -55,10 +56,10 @@ export function DaysChart({ rows, period }) {
   const [tip, setTip] = useState(null);
   const [hover, setHover] = useState(-1);
   const total = rows.reduce((s, r) => s + r.claude + r.codex, 0);
-  const H = 210, m = { l: 48, r: 6, t: 20, b: 26 }, pw = Math.max(0, W - m.l - m.r), ph = H - m.t - m.b;
+  const H = 210, m = { l: 46, r: 28, t: 20, b: 26 }, pw = Math.max(0, W - m.l - m.r), ph = H - m.t - m.b;
   const max = niceMax(Math.max(...rows.map((r) => r.claude + r.codex)));
   const y = (v) => m.t + ph - (v / max) * ph;
-  const slot = rows.length ? pw / rows.length : 0, bw = Math.min(24, slot * 0.6), every = Math.ceil(rows.length / 10);
+  const slot = rows.length ? pw / rows.length : 0, bw = Math.min(24, slot * 0.6), every = Math.max(1, Math.ceil(48 / slot));
   const table = <Table first="День" rows={rows} keyOf={(r) => r.label} />;
   return (
     <Panel title="По дням" sub="токены без чтения из кэша" table={table}>
@@ -85,7 +86,7 @@ export function DaysChart({ rows, period }) {
                     {hc > 0 && <rect x={x} y={m.t + ph - hc} width={bw} height={hc} fill="var(--codex)" />}
                     {r.claude > 0 && <path d={roundedEnd(x, yl, bw, hl, 4, "up")} fill="var(--claude)" />}
                   </motion.g>
-                  {(i % every === 0 || i === rows.length - 1) && <text x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill="var(--muted)">{r.label}</text>}
+                  {(rows.length - 1 - i) % every === 0 && <text x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill="var(--muted)">{r.label}</text>}
                   {i === rows.length - 1 && r.claude + r.codex > 0 && <text x={cx} y={Math.min(yl, m.t + ph - hc) - 6} textAnchor="middle" fontSize="11" fill="var(--ink)" className="num">{fmt(r.claude + r.codex)}</text>}
                   <rect x={m.l + slot * i} y={m.t} width={slot} height={ph} fill="transparent" tabIndex={0} aria-label={`${r.label}: Claude ${fmt(r.claude)}, Codex ${fmt(r.codex)}`}
                     onPointerMove={(e) => { setHover(i); setTip({ x: e.clientX, y: e.clientY, title: r.label, row: r }); }}
@@ -116,9 +117,10 @@ export function ProjectsChart({ rows, period }) {
             <line x1={labelW} x2={labelW} y1={0} y2={H} stroke="var(--line)" shapeRendering="crispEdges" />
             {rows.map((r, i) => {
               const y0 = i * rowH + (rowH - bh) / 2 + 2, wc = (r.codex / max) * pw, gap = wc > 0 && r.claude > 0 ? 2 : 0, wl = Math.max(0, (r.claude / max) * pw - gap);
-              const label = r.name.length > 26 ? r.name.slice(0, 25) + "…" : r.name;
+              const maxChars = Math.max(2, Math.floor((labelW - 10) / 8));
+              const label = r.name.length > maxChars ? r.name.slice(0, maxChars - 1) + "…" : r.name;
               return (
-                <g key={`${period}-${r.name}`}>
+                <g key={`${period}-${r.id}`}>
                   <text x={labelW - 10} y={y0 + bh / 2 + 4} textAnchor="end" fontSize="12" fill={r.outside ? "var(--muted)" : "var(--ink)"}>{label}</text>
                   <motion.g initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ type: "spring", stiffness: 110, damping: 20, delay: 0.3 + i * 0.06 }} style={{ originX: 0, transformBox: "fill-box" }}>
                     {wc > 0 && <rect x={labelW} y={y0} width={wc} height={bh} fill="var(--codex)" />}

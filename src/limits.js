@@ -103,11 +103,59 @@ function readCodex(now = Date.now(), files = listRollouts()) {
   return result;
 }
 
+// The same numbers as in the logs, from the app-server's account/rateLimits/read (camelCase, resetsAt in seconds).
+function codexFromServer(res, observedAt, now = Date.now()) {
+  const rl = res && ((res.rateLimitsByLimitId && res.rateLimitsByLimitId.codex) || res.rateLimits);
+  if (!rl || !(rl.primary || rl.secondary)) return null;
+  const result = { agent: "codex", plan: rl.planType || null, observedAt, fiveHour: null, week: null };
+  for (const w of [rl.primary, rl.secondary]) {
+    if (w) result[w.windowDurationMins >= 10080 ? "week" : "fiveHour"] = makeWindow(w.usedPercent, w.resetsAt ? w.resetsAt * 1000 : null, now);
+  }
+  return result;
+}
+
+// The fresher of two snapshots of one agent; either may be null.
+function newest(a, b) {
+  return !a || (b && b.observedAt > a.observedAt) ? b : a;
+}
+
 // When the window runs out at the current pace; null when it lasts until reset or pace is unknown.
 function runsOutAt(w, observedAt) {
   if (!w || !w.pacePerHour || !w.resetsAt) return null;
   const at = observedAt + ((100 - w.usedPercent) / w.pacePerHour) * HOUR;
   return at < w.resetsAt ? at : null;
+}
+
+// Keep one point per minute within the current reset cycle. The CLI and log
+// sources can alternate, so never compare samples across plans or resets.
+function sampleUsage(snapshot, history, now = Date.now()) {
+  if (!snapshot?.observedAt || now - snapshot.observedAt > HOUR) return;
+  for (const key of ["fiveHour", "week"]) {
+    const w = snapshot[key];
+    if (!w?.resetsAt || w.reset || w.resetsAt <= now) continue;
+    const id = snapshot.agent + ":" + key;
+    const sample = { ts: snapshot.observedAt, pct: w.usedPercent, resetsAt: w.resetsAt, plan: snapshot.plan };
+    const points = (history[id] || []).filter(p => p.plan === sample.plan && p.resetsAt === sample.resetsAt &&
+      p.ts >= now - HOUR && p.ts < sample.ts && p.pct <= sample.pct);
+    if (points.length && Math.floor(sample.ts / 60000) === Math.floor(points.at(-1).ts / 60000)) points.pop();
+    points.push(sample);
+    history[id] = points;
+    const rate = pace(points);
+    if (rate != null) w.pacePerHour = rate;
+  }
+}
+
+function recommendation(models) {
+  for (const agent of models) {
+    if (agent.stale) continue;
+    const risk = agent.windows.find(w => w.sev === "critical" || w.runsOut || w.sev === "warning");
+    if (!risk) continue;
+    const other = models.find(m => m.agent !== agent.agent && !m.stale && m.windows.length &&
+      m.windows.every(w => w.sev === "good" && !w.runsOut && w.remaining > risk.remaining));
+    if (other) return agent.name + " · " + risk.label.toLowerCase() + " · осталось " + risk.remaining +
+      "%. Для следующей задачи больше запаса у " + other.name + ".";
+  }
+  return "";
 }
 
 function maxPercent(limits) {
@@ -131,10 +179,55 @@ function refreshClaudeUsage(exe, cwd, timeout = 30000) {
   });
 }
 
+// Codex logs limits only while it works on this machine, and the limits are per account: use on another device
+// changes them unseen. Its official app-server answers account/rateLimits/read by asking OpenAI with its own login
+// (no model call, nothing spent). JSON lines over stdio; closing stdin ends the server. Resolves with the result or null.
+function fetchCodexLimits(exe, cwd, onSpawn = () => {}, timeout = 30000) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = require("child_process").spawn(exe, ["app-server"], { cwd, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] }); }
+    catch { resolve(null); return; }
+    let buf = "", settled = false;
+    const send = (m) => child.stdin.write(JSON.stringify(m) + "\n");
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      // it exits on its own once stdin closes; kill it only if it hangs
+      setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); }, 10000);
+      resolve(result);
+    };
+    const timer = setTimeout(() => done(null), timeout);
+    child.on("error", () => done(null));
+    child.on("exit", () => done(null));
+    child.stdin.on("error", () => {}); // EPIPE when the server has already gone
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let m;
+        try { m = JSON.parse(line); } catch { continue; }
+        if (m.id === 0) {
+          if (!m.result) return done(null);
+          send({ method: "initialized" });
+          send({ method: "account/rateLimits/read", id: 1 });
+        } else if (m.id === 1) {
+          done(m.result || null);
+        }
+      }
+    });
+    onSpawn(child.pid);
+    send({ method: "initialize", id: 0, params: { clientInfo: { name: "tokens_vscode", title: "Tokens", version: "0" } } });
+  });
+}
+
 // Refresh when the snapshot is older than the interval, at most once per interval; 0 turns it off.
-function needsClaudeRefresh(snapshot, now, intervalMs, lastAttemptAt = 0) {
+function needsRefresh(snapshot, now, intervalMs, lastAttemptAt = 0) {
   if (!intervalMs || now - lastAttemptAt < intervalMs) return false;
   return !snapshot || now - snapshot.observedAt >= intervalMs;
 }
 
-module.exports = { readClaude, planName, readCodex, listRollouts, readTail, maxPercent, severity, pace, runsOutAt, refreshClaudeUsage, needsClaudeRefresh, HOME };
+module.exports = { readClaude, planName, readCodex, codexFromServer, newest, listRollouts, readTail, maxPercent, severity, pace, runsOutAt, sampleUsage, recommendation, refreshClaudeUsage, fetchCodexLimits, needsRefresh, HOME };

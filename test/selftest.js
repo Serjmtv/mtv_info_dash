@@ -51,13 +51,33 @@ assert.strictEqual(format.when(new Date(2026, 10, 12, 23, 43).getTime(), noon), 
 assert.strictEqual(format.when(new Date(2026, 10, 14, 3, 5).getTime(), noon), "завтра 03:05");
 assert.strictEqual(format.when(new Date(2026, 10, 13, 9, 0).getTime(), noon), "09:00");
 
-// Claude refresh: only when the snapshot is older than the interval, at most once per interval, off at 0.
+// Auto refresh: only when the snapshot is older than the interval, at most once per interval, off at 0.
 const M5 = 5 * 60e3;
-assert.strictEqual(limits.needsClaudeRefresh({ observedAt: T - 13 * H }, T, M5, 0), true);  // 13 h stale
-assert.strictEqual(limits.needsClaudeRefresh({ observedAt: T - 60e3 }, T, M5, 0), false);   // fresh
-assert.strictEqual(limits.needsClaudeRefresh({ observedAt: T - H }, T, M5, T - 60e3), false); // tried a minute ago
-assert.strictEqual(limits.needsClaudeRefresh(null, T, M5, 0), true);                          // no cache yet
-assert.strictEqual(limits.needsClaudeRefresh(null, T, 0, 0), false);                          // turned off
+assert.strictEqual(limits.needsRefresh({ observedAt: T - 13 * H }, T, M5, 0), true);  // 13 h stale
+assert.strictEqual(limits.needsRefresh({ observedAt: T - 60e3 }, T, M5, 0), false);   // fresh
+assert.strictEqual(limits.needsRefresh({ observedAt: T - H }, T, M5, T - 60e3), false); // tried a minute ago
+assert.strictEqual(limits.needsRefresh(null, T, M5, 0), true);                          // no cache yet
+assert.strictEqual(limits.needsRefresh(null, T, 0, 0), false);                          // turned off
+
+// Codex app-server answer (account/rateLimits/read): seconds -> ms, windows by length, a passed reset is empty.
+{
+  const s = T / 1000;
+  const res = {
+    rateLimits: { limitId: "premium", primary: null, secondary: null },
+    rateLimitsByLimitId: { codex: { limitId: "codex", planType: "plus", primary: { usedPercent: 67, windowDurationMins: 300, resetsAt: s + 600 }, secondary: { usedPercent: 55, windowDurationMins: 10080, resetsAt: s - 1 } } },
+  };
+  const l = limits.codexFromServer(res, T - 5e3, T);
+  assert.deepStrictEqual(l, { agent: "codex", plan: "plus", observedAt: T - 5e3, fiveHour: { usedPercent: 67, resetsAt: T + 600e3, reset: false }, week: { usedPercent: 0, resetsAt: null, reset: true } });
+  assert.strictEqual(limits.codexFromServer({ rateLimits: { primary: null, secondary: null } }, T, T), null);
+  assert.strictEqual(limits.codexFromServer(null, T, T), null);
+  // the fresher snapshot wins, whichever side it is on
+  const a = { observedAt: 1 }, b = { observedAt: 2 };
+  assert.strictEqual(limits.newest(a, b), b);
+  assert.strictEqual(limits.newest(b, a), b);
+  assert.strictEqual(limits.newest(null, a), a);
+  assert.strictEqual(limits.newest(a, null), a);
+  assert.strictEqual(limits.newest(null, null), null);
+}
 
 assert.strictEqual(activity.normPath("file:///C:/Users/X/Desktop/"), "c:\\users\\x\\desktop");
 const ps = [{ dir: "C:\\p" }, { dir: "C:\\p\\a" }];

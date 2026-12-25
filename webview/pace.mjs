@@ -21,6 +21,6 @@ export function paceOf(w, now = Date.now()) {
   if (t == null || w.pct >= 100) return null;
   const u = w.pct / 100;
   const tone = t < 0.02 ? "start" : u > t + 0.05 ? "fast" : u < t - 0.05 ? "slow" : "even";
-  const label = { start: "Окно только началось", fast: "Тратится быстрее времени", slow: "С запасом", even: "Ровно по времени" }[tone];
+  const label = { start: "Период только начался", fast: "Высокий расход", slow: "С запасом", even: "Равномерный расход" }[tone];
   return { t, tone, label, passed: `прошло ${duration(t * w.spanMs)} из ${duration(w.spanMs)}`, share: `${w.pct}% лимита за ${Math.round(t * 100)}% окна` };
 }

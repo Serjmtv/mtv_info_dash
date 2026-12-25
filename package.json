@@ -2,7 +2,7 @@
 	"name": "tokens",
 	"displayName": "Tokens: лимиты агентов и проекты",
 	"description": "Остаток лимитов Claude Code и Codex, расход токенов и состояние проектов.",
-	"version": "0.2.4",
+	"version": "0.3.0",
 	"publisher": "serjmtv",
 	"license": "MIT",
 	"repository": {
@@ -138,7 +138,7 @@
 				"tokens.projectsRoot": {
 					"type": "string",
 					"default": "",
-					"description": "Папка с проектами. Пусто: папка, открытая в VS Code (или папка с открытым .code-workspace). Если в ней есть projects.code-workspace, проекты берутся из него."
+					"description": "Папка с проектами или с projects.code-workspace. Если оставить пустой, Tokens ищет проекты в ПРОЕКТЫ и PROJECTS на рабочем столе, в открытых папках и по недавним чатам."
 				},
 				"tokens.warnPercent": {
 					"type": "number",
@@ -160,6 +160,12 @@
 					"default": 5,
 					"minimum": 0,
 					"description": "Как часто обновлять лимиты Claude: расширение запускает официальный claude.exe -p \"/usage\" (без запроса к модели). 0 — не обновлять, тогда цифры свежие только после /usage в Claude Code."
+				},
+				"tokens.codexRefreshMinutes": {
+					"type": "number",
+					"default": 5,
+					"minimum": 0,
+					"description": "Как часто обновлять лимиты Codex, когда он не работает на этом компьютере: расширение спрашивает их у официального codex.exe app-server (без запроса к модели). Так видно и расход с других устройств. 0 — не обновлять, тогда цифры свежие только во время работы Codex здесь."
 				}
 			}
 		}
